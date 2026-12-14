@@ -328,7 +328,7 @@ Aggarwal et al.~\cite{aggarwal} analyse quantum attacks on Bitcoin. BIP~360~\cit
 The UTXO model does not by itself make stateful hash-based signatures safe: replacements and index collisions reuse one-time keys, and one reuse makes forgery far cheaper than intended. Safety must come from the signer's state. With a small LMS tree, four wallet rules and a stateless fallback leaf, a Bitcoin output can use 1,380-byte post-quantum signatures, with a proof of unforgeability from standard assumptions and a validation cost comparable to SLH-DSA. We invite review of the state rules and their assumptions in particular, since they carry the security of the design.
 
 \section*{Artifacts}
-Reference implementation, tests and the script that generates every number in this paper: \url{https://github.com/karinCrypto/bitcoin-quantum-scaling-patent-} (directory \texttt{analysis/}).
+Reference implementation, tests and the script that generates every number in this paper: \url{https://github.com/karinCrypto/bitcoin-quantum-scaling} (directory \texttt{analysis/}).
 
 \appendix
 \section{Corrections to the v1 draft}\label{app:errata}
