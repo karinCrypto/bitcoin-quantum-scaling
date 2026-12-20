@@ -1,0 +1,375 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{amsmath,amsthm}
+\usepackage{xeCJK}
+\xeCJKsetup{CJKspace=true}
+% Korean fonts are loaded from files next to this .tex file (not included in the repository):
+% HANBatang.ttf, HANBatangB.ttf, malgun.ttf, malgunbd.ttf (copy them from C:/Windows/Fonts).
+\setCJKmainfont[Path=./,Extension=.ttf,BoldFont=HANBatangB,AutoFakeSlant=0.17]{HANBatang}
+\setCJKsansfont[Path=./,Extension=.ttf,BoldFont=malgunbd]{malgun}
+\setCJKmonofont[Path=./,Extension=.ttf]{malgun}
+\usepackage{newtxtext,newtxmath}
+\usepackage{booktabs}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+
+\newtheorem{theorem}{정리}
+\newtheorem{lemma}{보조정리}
+\newtheorem{proposition}{명제}
+\theoremstyle{definition}
+\newtheorem{definition}{정의}
+\newtheorem{assumption}{가정}
+
+\newcommand{\Adv}{\mathsf{Adv}}
+\newcommand{\LMS}{\mathsf{LMS}}
+\newcommand{\SLH}{\mathsf{SLH}}
+
+\renewcommand{\abstractname}{초록}
+\renewcommand{\IEEEkeywordsname}{핵심어}
+\renewcommand{\tablename}{표}
+\renewcommand{\refname}{참고 문헌}
+\renewcommand{\proofname}{증명}
+\floatname{algorithm}{알고리즘}
+
+\begin{document}
+
+\title{QRMVL: 무상태 예비 경로를 갖춘\\비트코인용 제한 상태 해시 기반 서명\thanks{이 문서는 영문 논문(IACR ePrint 2026/3380)의 한국어 번역본이다. 내용이 서로 다르면 영문판이 우선한다. 이 번역은 2026년 12월 15일 자 최초 게재본에 해당한다.}}
+
+\author{\IEEEauthorblockN{Eunji (Karin) Lee}
+\IEEEauthorblockA{TrillionVolt, 대한민국 서울\\
+karin.blockdev@gmail.com}}
+
+\maketitle
+
+\begin{abstract}
+해시 기반 서명은 다른 어떤 양자내성 서명 계열보다 적은 가정에 기대므로 비트코인의 Schnorr 서명을 대체할 자연스러운 후보이다. 그러나 표준화된 무상태 방식인 SLH-DSA의 서명은 7,856바이트 이상이다. 작은 트리를 쓰는 상태 기반 LMS 서명은 이보다 3--10$\times$ 작지만, 일회용 키를 두 번 쓰면 그 키가 깨진다는 대가가 따른다. 이 논문은 비트코인 지갑이 상태 기반 서명을 안전하게 쓸 수 있는지를 묻는다. 먼저, 지출되는 아웃포인트에서 일회용 키 인덱스를 유도한다는 자연스러운 발상이 안전하지 않음을 보인다. 수수료 교체(RBF)는 같은 아웃포인트에 다시 서명하고, 인덱스는 생일 한계에 따라 충돌한다. 이러한 재사용이 한 번 일어난 뒤 위조가 성공할 정확한 확률을 계산한 결과, 위조 비용의 중앙값은 매개변수에 따라 $2^{27}$에서 $2^{61}$회의 해시 계산으로 떨어진다. 이어서 QRMVL을 제시한다. QRMVL에서는 모든 출력이 잎이 두 개인 스크립트 트리에 커밋한다. 하나는 일반 지출을 위한 작은 LMS 트리(일회용 키 32개)이고, 다른 하나는 무상태 예비 경로인 SLH-DSA 잎이다. 네 가지 규칙으로 이루어진 지갑 상태 규율(서명 전 예약, 재서명 금지, 서명마다 새 일회용 키, 백업에서 복구한 뒤에는 무상태 서명만 사용)은 명시한 가정 아래에서 어떤 일회용 키도 두 개의 다이제스트에 서명하지 않음을 보장한다. 또한 게임 기반 환원으로, 출력 위조 불가능성이 LMS와 SLH-DSA의 EUF-CMA 안전성, SHA-256의 충돌 저항성, 지갑 키 유도의 의사난수성에서 따라 나옴을 증명한다. LMS-SHA256/192-H5-W4를 쓰면 입력 하나의 비용은 408 vB로 SLH-DSA-SHA2-128s 입력보다 약 5$\times$ 작고, 위트니스 바이트당 검증 비용의 상한은 SLH-DSA와 비슷하다. 모든 수치는 공개 스크립트와 RFC~8554 테스트 벡터에 일치하는 참조 구현으로 재현된다.
+\end{abstract}
+
+\begin{IEEEkeywords}
+비트코인, 양자내성 암호, 해시 기반 서명, LMS, SLH-DSA, 상태 관리
+\end{IEEEkeywords}
+
+\section{서론}
+
+비트코인~\cite{nakamoto}은 secp256k1 위의 Schnorr~\cite{bip340} 서명과 ECDSA 서명으로 지출을 승인한다. Shor 알고리즘~\cite{shor}을 실행하는 암호학적으로 유의미한 양자 컴퓨터는 공개키에서 개인키를 복원할 수 있는데, 비트코인은 여러 출력 유형과 모든 지출에서 공개키를 드러낸다~\cite{aggarwal}. Grover 알고리즘도 작업 증명 채굴~\cite{nakamoto}에 영향을 주지만 그 속도 향상은 제곱 수준에 그치며, Aggarwal 등~\cite{aggarwal}은 그 영향이 제한적이라고 본다. 채굴은 이 논문의 범위 밖이다. 현재의 제안들은 두 단계를 분리한다. 하나는 양자에 취약한 키 경로가 없는 출력 유형인 Pay-to-Merkle-Root(P2MR, BIP~360~\cite{bip360})이고, 다른 하나는 나중에 명세될 양자내성 서명 오피코드이다.
+
+해시 기반 서명은 두 번째 단계에 매력적이다. 안전성이 해시 함수의 성질에만 기대는데, 비트코인은 이미 해시 함수에 의존하고 있기 때문이다. 무상태 표준인 SLH-DSA(FIPS~205~\cite{fips205})는 서명자 상태가 필요 없지만, 가장 작은 매개변수 집합에서도 서명이 7,856바이트이다. 상태 기반 방식인 LMS~\cite{rfc8554}와 XMSS~\cite{rfc8391}는 훨씬 작지만, NIST는 서명자가 어떤 일회용 키도 두 번 쓰이지 않음을 보장할 수 있는 경우에만 이를 승인한다~\cite{sp800208}. 백업, 비정상 종료, 수수료 인상이 따르는 지갑 소프트웨어는 그런 환경과 거리가 멀다.
+
+이 논문은 비트코인의 구조가 상태 기반 서명을 쓸 수 있게 해 주는지, 그렇다면 어떤 지갑 규칙 아래에서인지를 묻는다. 출력은 한 번만 지출될 수 있으므로 UTXO 모델이 이미 문제를 해결한다는 답이 솔깃하다. 이 연구의 이전 비공식 초안도 그렇게 주장했다. 제~\ref{sec:pitfall}절은 그 주장이 틀렸음을 보이고 피해의 크기를 수치로 제시한다.
+
+\paragraph*{기여}
+\begin{enumerate}
+\item \textbf{함정과 그 정량화.} 지출되는 아웃포인트에서 일회용 인덱스를 유도하면 RBF에서 인덱스가 재사용되고, 생일 한계에 따라 충돌이 일어난다. 정확한 충돌 확률을 계산하고, 동적 계획법으로 한 번의 재사용 뒤 위조에 드는 정확한 비용을 계산한다(제~\ref{sec:pitfall}절).
+\item \textbf{설계.} QRMVL은 각 출력을 일회용 키가 $2^5$개뿐인 LMS 트리와 SLH-DSA 예비 잎에 커밋시키고, 비정상 종료, RBF, 백업 복구를 다루는 네 가지 규칙의 지갑 상태 규율을 함께 둔다(제~\ref{sec:design}절).
+\item \textbf{안전성 증명.} 거래를 선택하고 지갑을 비정상 종료시키며 복구를 일으키는 공격자에 대해 QRMVL 출력의 출력 위조 불가능성을 정의한다. 이 규율이 모든 일회용 키를 많아야 하나의 다이제스트에만 쓴다는 것을 증명하고(보조정리~\ref{lem:once}), 출력 위조 불가능성을 LMS와 SLH-DSA의 EUF-CMA 안전성, SHA-256의 충돌 저항성, 키 유도 함수의 의사난수성으로 환원하는 게임 기반 환원을 제시한다(정리~\ref{thm:main}, 제~\ref{sec:security}절).
+\item \textbf{재현 가능한 평가.} 일곱 가지 매개변수 집합에 대한 서명 크기, 거래 가중치, 블록 용량, 검증 해시 횟수를 RFC~8554 테스트 벡터를 재현하는 참조 구현으로 측정한다(제~\ref{sec:eval}절).
+\end{enumerate}
+
+\section{배경}
+
+\subsection{비트코인 지출}
+거래 입력은 아웃포인트(txid, 출력 인덱스)를 지정하고 위트니스를 싣는다. 가중치는 위트니스가 아닌 바이트 수의 $4\times$에 위트니스 바이트 수를 더한 값이고, 블록 하나는 최대 $4\cdot10^6$ 가중치 단위(WU)를 담으며, 수수료는 가상 바이트(vB $=$ WU$/4$) 단위로 지불한다~\cite{bip141}. Taproot 출력은 스크립트들의 Merkle 트리에 커밋한다. 스크립트 경로 지출은 스크립트와 함께, 그 스크립트가 트리에 속함을 증명하는 컨트롤 블록을 공개한다~\cite{bip341,bip342}. P2MR은 이 스크립트 트리를 유지하되 키 경로를 없애므로, 깊이 $m$의 잎에 대한 컨트롤 블록이 $1+32m$바이트로 줄어든다~\cite{bip360}. Tapscript는 합의 규칙으로 모든 초기 스택 원소를 520바이트로 제한하고, Bitcoin Core의 릴레이 정책은 이를 80바이트로 더 제한한다. 모든 서명은 지출되는 출력과 실행되는 잎에 커밋하는 거래 다이제스트(시그해시)를 대상으로 한다. 송신자는 확정되지 않은 거래를, 같은 아웃포인트 가운데 적어도 하나를 지출하면서 더 높은 수수료를 내는 충돌 거래로 교체할 수 있다(RBF)~\cite{bip125}. Bitcoin Core는 버전 28.0부터 옵트인 신호 없이도 이러한 교체 거래를 받아들인다~\cite{core28}. 교체된 거래는 멤풀을 관찰한 누구에게나 알려진 채로 남는다.
+
+\subsection{LMS와 LM-OTS}
+LM-OTS~\cite{rfc8554}는 Winternitz 일회용 서명이다. 키는 길이 $2^w-1$인 해시 체인 $p$개로 이루어진다. 서명할 때 서명자는 무작위 $n$바이트 값 $C$를 고르고 $Q=H(I\,\|\,q\,\|\,\texttt{D\_MESG}\,\|\,C\,\|\,M)$을 계산한 다음, $Q$와 체크섬을 $2^w$진법 숫자 $a_i$ $p$개로 나누고 체인 $i$의 $a_i$번째 원소를 공개한다. 검증자는 모든 체인을 끝까지 계산하고 그 끝값들을 해시한다. LMS 키는 LM-OTS 공개키 $2^h$개 위에 세운 높이 $h$의 Merkle 트리이다. $q$번째 서명은 $q$번째 LM-OTS 키를 사용하며 그 인증 경로를 포함한다. 식별자가 $I$인 LMS 키의 $q$번째 LM-OTS 키 $(I,q)$를 \emph{일회용 키}라 부르고, \emph{잎}이라는 말은 스크립트 트리의 잎에만 쓴다. $C$가 무작위이므로 하나의 일회용 키로 \emph{같은} 메시지에 두 번 서명하면 서로 다른 두 다이제스트가 나오며, 이는 서로 다른 두 메시지에 서명하는 것만큼 위험하다. NIST SP~800-208~\cite{sp800208}은 SHA-256/192 매개변수 집합($n=24$)을 추가하고, 상태 기반 서명을 상태 관리가 신뢰할 만한 환경으로 제한한다. McGrew 등~\cite{statemgmt}은 상태 동기화가 실패하는 방식을 분류하고 서명 전에 상태를 예약할 것을 제안한다. RFC~10033~\cite{rfc10033}은 이를 상태 및 백업 관리에 관한 운영 지침으로 발전시킨다. 안전성 증명은 랜덤 오라클 모델~\cite{katz,fluhrer}과 양자 랜덤 오라클 모델~\cite{eaton}에서 주어져 있다.
+
+\subsection{SLH-DSA}
+SLH-DSA(이전 이름 SPHINCS+)~\cite{fips205,sphincsplus}는 무상태 해시 기반 서명으로, WOTS+와 Merkle 트리로 이루어진 하이퍼트리와 그 맨 아래에 놓인 소수 회 서명 방식 FORS로 구성된다. 그 매개변수 집합들은 키 하나당 최대 $2^{64}$개의 서명까지 안전하도록 정해져 있다. Kudinov와 Nick~\cite{kudinov}은 허용 서명 수를 줄이고 서명을 더 작게 만든 비트코인용 SPHINCS+ 변형을 연구한다. QRMVL은 그러한 변형 어느 것이든 예비 잎으로 쓸 수 있다.
+
+\section{위협 모델}\label{sec:threat}
+
+공격자는 양자 계산 능력을 갖추고 있다. 공격자는 모든 블록과 네트워크에서 릴레이되는 모든 거래를 보며, 여기에는 교체되거나 축출된 거래도 포함된다. 또한 릴레이되는 거래를 지연시키거나 버릴 수 있다. 공격자는 자신이 고른 거래에 지갑이 서명하게 할 수 있고(사용자가 유도되어 하게 되는 결제를 모형화한다), 지갑의 비정상 종료와 복구를 일으킬 수 있다. 지갑 저장소는 읽을 수 없다. 공격자의 목표는 자신이 소유하지 않은 출력을 지출하는 것이다.
+
+\begin{assumption}[영속 저장소]\label{as:storage}
+지갑 저장소는 원자적인 영속 기록을 제공한다. 곧 기록 연산이 반환된 뒤에는 그 값이 장치를 잃기 전까지 비정상 종료를 거쳐도 보존된다.
+\end{assumption}
+\begin{assumption}[단일 서명자]\label{as:single}
+각 LMS 키는 하나의 서명 장치가 보유한다. 다른 어떤 장치나 지갑 사본도 그 LMS 잎을 사용하지 않는다.
+\end{assumption}
+\begin{assumption}[갭 한도]\label{as:gap}
+각 유도 체인(계정 및 수신/거스름돈 체인)에서 키는 인덱스 순서대로 발급되며, BIP~44 복구 관례~\cite{bip44}에서처럼 그 체인에서 $k$-확정된 온체인 이력을 가진 가장 높은 인덱스보다 $G$를 넘어서 발급되는 일이 없다.
+\end{assumption}
+\begin{assumption}[제한된 재구성]\label{as:reorg}
+어떤 체인 재구성도 $k$블록보다 깊지 않다.
+\end{assumption}
+\begin{assumption}[복구 시 완전한 이력]\label{as:view}
+복구할 때 지갑은 자기 키들의 완전한 $k$-확정 이력을 알게 된다. 예를 들어 자체 풀 노드를 통하거나 여러 독립 서버를 교차 확인하여 알 수 있다.
+\end{assumption}
+
+가정~\ref{as:gap}와 가정~\ref{as:view}는 강조해 둘 필요가 있다. 갭 한도는 복구 관례일 뿐 지갑이 강제하는 규칙이 아니며, 가맹점과 거래소는 흔히 $G$를 넘어서 주소를 발급한다. 서버 하나를 신뢰하는 경량 클라이언트에는 불완전한 이력이 제시될 수 있다. 이 가정들을 충족할 수 없는 지갑은 아래의 규칙 S4를 그대로 써서는 안 된다. 가장 단순하고 안전한 대안은 복구 이전에 유도된 모든 키에 대해 잎 $L$(제~\ref{sec:design}절에서 정의)을 비활성화하는 것이다.
+
+\section{함정: 아웃포인트에서 유도한 인덱스}\label{sec:pitfall}
+
+그럴듯해 보이는 구성은 일회용 키 인덱스를 지출되는 아웃포인트에 묶는다.
+\begin{equation}\label{eq:naive}
+q = H(\text{txid}\,\|\,\text{vout}) \bmod 2^h .
+\end{equation}
+아웃포인트는 한 번만 지출될 수 있으므로 일회용 키도 한 번만 쓰인다는 것이 그 직관이다. 두 가지 사실이 이를 깨뜨린다.
+
+\begin{proposition}[RBF는 재사용을 강제한다]\label{prop:rbf}
+\eqref{eq:naive}를 쓰는 지갑이 확정되지 않은 거래를 교체하면, 그 지갑은 같은 LM-OTS 키로 서로 다른 두 다이제스트에 서명한다.
+\end{proposition}
+\begin{proof}
+교체 거래는 원래 거래의 아웃포인트 가운데 적어도 하나를 지출하며, 그 아웃포인트를 지출하는 입력은 \eqref{eq:naive}에서 같은 $q$를 얻는다. 교체 거래는 다른 수수료를 내므로 시그해시가 달라진다. 바뀌지 않은 거래에 다시 서명하더라도 새로운 $C$를 쓰므로 다이제스트 $Q$가 달라진다.
+\end{proof}
+
+\begin{proposition}[충돌]\label{prop:collide}
+$N$개의 UTXO가 하나의 LMS 키에 잠겨 있다고 하자. $H$를 랜덤 오라클로 모형화하면, \eqref{eq:naive} 아래에서 그 가운데 둘이 일회용 키를 공유할 확률은 $1-\prod_{i=0}^{N-1}(1-i/2^h)$이다.
+\end{proposition}
+\begin{proof}
+서로 다른 아웃포인트는 서로 다른 오라클 입력이므로 $N$개의 값 $H(\cdot)\bmod 2^h$는 독립이며 $\{0,\dots,2^h-1\}$ 위에서 균등하다(균등한 $256$비트 문자열을 2의 거듭제곱으로 나눈 나머지는 균등하다). 이 값들이 쌍마다 서로 다를 확률은 $\prod_{i=0}^{N-1}(2^h-i)/2^h$이다.
+\end{proof}
+쌍마다의 확률은 해시 길이와 무관하게 $2^{-h}$이다. 표~\ref{tab:collide}는 이 명제를 수치로 계산한 것이다. 거래소와 가맹점은 하나의 키에 수천 개의 UTXO를 보유하는 일이 흔하다.
+
+\begin{table}[t]
+\centering
+\caption{아웃포인트에서 유도한 인덱스를 쓸 때 하나의 키에 있는 $N$개의 UTXO 가운데 둘이 일회용 키를 공유할 확률}\label{tab:collide}
+\begin{tabular}{rcccc}
+\toprule
+$N$ & $h=10$ & $h=15$ & $h=20$ & $h=25$\\
+\midrule
+10 & 0.043 & 0.0014 & $4.3\cdot10^{-5}$ & $1.3\cdot10^{-6}$\\
+100 & 0.993 & 0.14 & 0.0047 & $1.5\cdot10^{-4}$\\
+1{,}000 & 1 & 1 & 0.379 & 0.0148\\
+10{,}000 & 1 & 1 & 1 & 0.775\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph*{한 번의 재사용 뒤 위조 비용}
+LM-OTS 매개변수를 고정한다. 해시는 $n$바이트, Winternitz 매개변수는 $w$, 메시지 숫자는 $u$개, 체크섬 숫자는 $v$개이며 $p=u+v$이다. RFC~8554는 다이제스트 $Q$를 숫자 $b_1,\dots,b_u\in\{0,\dots,2^w-1\}$로 대응시키고, 체크섬 $\mathrm{S}(b)=\sum_{i\le u}(2^w-1-b_i)$를 만든 뒤 이를 왼쪽으로 $\mathit{ls}$비트 이동하여 상위 $v$개의 $2^w$진법 숫자 $c_1(\mathrm S),\dots,c_v(\mathrm S)$를 취한다. 서명은 모든 $i\le p$에 대해 체인 $i$의 위치 $b_i$에 있는 원소를 공개하고, 검증자는 각 체인을 그 위치에서 끝까지 반복 계산한다. 모든 $i\le p$에 대해 $b_i\ge m_i$이면 $b\succeq m$이라 쓴다.
+
+\begin{proposition}[한 번의 재사용 뒤 위조]\label{prop:reuse}
+하나의 LM-OTS 키가 숫자 벡터가 $a,a'$인 두 다이제스트에 서명했다고 하고(체크섬 숫자 포함), $m_i=\min(a_i,a'_i)$라 하자. 그러면 다음이 성립한다.
+\begin{enumerate}
+\item[(i)] 공격자는 어떤 비밀도 없이, 숫자 벡터 $b$가 $b\succeq m$을 만족하는 모든 다이제스트에 대해 검증을 통과하는 서명을 많아야 $\sum_i(b_i-m_i)$번의 해시 호출로 만들 수 있다.
+\item[(ii)] 메시지 해시를 랜덤 오라클로 모형화하자. 임의의 메시지와 임의의 랜덤화 값 $C$에 대해, 그로부터 나오는 입력으로 오라클이 질의된 적이 없다면, 그 결과 다이제스트의 숫자 벡터 $b$가 $b\succeq m$을 만족할 확률은 정확히 다음과 같다.
+\[
+P(m)=\sum_{x\ge 0}\pi_m(x)\cdot\mathbf 1\!\Big[\textstyle\bigwedge_{i\le v} c_i(x)\ge m_{u+i}\Big],
+\]
+여기서 $\pi_m(x)=\Pr[\bigwedge_{i\le u} b_i\ge m_i\ \wedge\ \mathrm S(b)=x]$이며, $b_1,\dots,b_u$는 $\{0,\dots,2^w-1\}$ 위에서 독립이고 균등하다. 연속된 시도는 서로 독립이므로, 첫 성공까지 시도하는 랜덤화 값의 개수는 평균이 $1/P(m)$인 기하 분포를 따른다.
+\end{enumerate}
+\end{proposition}
+\begin{proof}
+(i) $x_i$를 체인 $i$의 비밀 시작값이라 하고, 체인 $i$의 위치 $k$에 있는 원소를 $F^{k}(x_i)$라 쓰자(각 단계는 해시 호출 한 번이며 그 입력에는 $I$, $q$, $i$와 위치가 포함되고 이들은 모두 공개되어 있다). 숫자가 $a_i$인 서명은 $F^{a_i}(x_i)$를 공개한다. 공격자는 두 서명으로부터 모든 $i$에 대해 $F^{m_i}(x_i)$를 갖게 된다. 목표 벡터 $b\succeq m$에 대해 공격자는 $b_i-m_i$번의 호출로 $F^{b_i}(x_i)=F^{b_i-m_i}(F^{m_i}(x_i))$를 계산한다. 검증자는 체인을 끝까지 계산하여 그 결과를 공개키와 비교할 뿐이므로 이를 받아들인다. (ii) 랜덤 오라클 모델에서 다이제스트 $Q=H(I\,\|\,q\,\|\,\texttt{D\_MESG}\,\|\,C\,\|\,M)$은 입력이 새것이므로 균등하고 이전의 모든 오라클 응답과 독립이다. 따라서 그 $u$개의 메시지 숫자는 독립이고 균등하다. 체크섬 숫자는 $\mathrm S(b)$의 결정적 함수이고, 이 값은 다시 메시지 숫자의 결정적 함수이다. 사건 $\{b\succeq m\}$을 $\mathrm S(b)$의 값 $x$에 따라 분할하면 위에 제시한 합을 얻는다. 각 항은 메시지 숫자가 $m$을 지배하면서 그 합이 체크섬 $x$가 될 결합 확률에, $x$의 체크섬 숫자가 $m$의 나머지 좌표를 지배한다는 지시 함수를 곱한 것이다. 시도 사이의 독립성은 새로운 오라클 출력들의 독립성에서 따라 나온다.
+\end{proof}
+
+$P(m)$의 결합 확률은 절단된 균등 분포 $u$개의 합성곱이며, $x$에 대한 동적 계획법으로 정확히 계산된다(저장소의 함수 \texttt{forge\_success\_probability}). 테스트는 축소한 매개변수($n=2$바이트, $w\in\{2,4,8\}$)에서 모든 다이제스트를 전수 열거한 결과와 이를 비교한다. 시도 한 번의 비용은 해시 호출 한 번이며, 공격자에게는 비밀도 상호작용도 필요 없다. 위조된 서명은 관찰한 서명의 식별자, 인덱스 $q$, 인증 경로를 그대로 다시 쓰므로 같은 LMS 공개키 아래에서 검증을 통과한다. RBF의 경우 공격자는 같은 아웃포인트를 자신에게 지출하는 세 번째 거래에 서명하여 정직한 교체 거래와 경쟁한다. 충돌의 경우에는 같은 키에 잠긴 다른 미지출 출력 어느 것이든 지출할 수 있다. 표~\ref{tab:forge}는 매개변수 집합마다 무작위 쌍 $(a,a')$ 200개에 대한 $\log_2(1/P(m))$을 보고한다. Grover 탐색은 지수를 대략 절반으로 줄일 것이다. 따라서 단 한 번의 재사용이 위조 비용을 최소 $2^{128}$에서, 약 $2^{27}$(노트북에서 수 초)과 $2^{61}$(크지만 실행 가능한 계산) 사이의 중앙값으로 낮춘다.
+
+\begin{table}[t]
+\centering
+\caption{일회용 키를 한 번 재사용한 뒤 위조에 필요한 기대 시도 횟수($\log_2$) (각각 무작위 쌍 200개)}\label{tab:forge}
+\begin{tabular}{lccc}
+\toprule
+LM-OTS & 중앙값 & 10백분위수 & 90백분위수\\
+\midrule
+SHA256/192, W4 & 47.7 & 38.7 & 56.1\\
+SHA256/192, W8 & 27.5 & 21.6 & 35.2\\
+SHA256, W4 & 60.7 & 36.7 & 74.3\\
+SHA256, W8 & 37.5 & 28.4 & 45.7\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+교훈은 일회성이 원장에서 추론되는 것이 아니라 \emph{서명자}의 상태로 강제되어야 한다는 것이다. 원장은 확정된 것만 기록하지만, 공격자는 전파되었다가 교체된 것까지 본다.
+
+\section{QRMVL 설계}\label{sec:design}
+
+\subsection{출력 구조}
+QRMVL 출력은 스크립트 트리에 잎이 둘 있는 P2MR 출력~\cite{bip360}이다.
+\begin{align*}
+L &: \langle pk_{\LMS}\rangle\ \texttt{OP\_CHECKSIG\_LMS}\\
+F &: \langle pk_{\SLH}\rangle\ \texttt{OP\_CHECKSIG\_SLH}
+\end{align*}
+오피코드 이름은 임시 이름이다. BIP~342를 따라, 이들은 \texttt{OP\_SUCCESS}$x$ 오피코드를 재정의하거나 새로운 잎 버전 아래에서 도입할 수 있다. 어느 쪽이든 이는 소프트 포크이다. 업그레이드된 노드가 강제하는 합의 규칙을 추가하며, 업그레이드되지 않은 노드는 그러한 지출을 검사 없이 받아들인다. 이 포크는 또한 이 서명들을 초기 스택 원소에 대한 520바이트 제한에서 면제해야 한다. 현재 이 제한은 \texttt{OP\_SUCCESS}$x$ 오피코드를 포함한 스크립트에는 검사되지 않지만, 오피코드에 의미가 부여되면 적용될 것이다. 릴레이 정책도 마찬가지로 더 큰 스택 원소를 허용해야 한다. 두 오피코드 모두 잎 해시로 확장된 BIP~341 시그해시에 대한 서명을 검증한다. 기본 시그해시 유형(모든 입력과 출력에 커밋)을 요구하는데, 더 약한 유형은 서명자가 보지 못한 거래를 하나의 서명이 승인하게 만들기 때문이다. Taproot 키 경로를 유지하는 출력은 지출 불가능한(``NUMS'') 내부 키를 쓰더라도 양자 안전하지 않다. Shor 알고리즘은 어떤 점에 대해서도 이산 로그를 복원하기 때문이다.
+
+\subsection{키}
+키 인덱스 $j$에 대해 지갑은 도메인 분리된 해시 기반 키 유도 함수 $\mathsf{KDF}$를 써서 지갑 시드로부터 LMS 시드와 식별자 $I$, 그리고 SLH-DSA 키 쌍을 유도한다. 인덱스 $j$에 대한 두 키 생성의 난수는 $\mathsf{KDF}(\mathit{seed},j)$이다. LMS 트리의 높이는 $h=5$이므로 각 키는 LMS 서명 32개를 지원한다. 트리가 작으면 서명이 짧고(인증 경로는 $5n$바이트) 키 생성이 저렴하다.
+
+\subsection{지갑 상태 규율}
+지갑은 키 인덱스 $j$마다 영속 카운터 $\mathit{next}_j$ 하나와 플래그 $\mathit{lms\_ok}_j$ 하나를 유지한다. 각 입력은 따로 서명한다. 같은 키에 잠긴 입력이 둘인 거래는 일회용 키 두 개를 쓴다.
+\begin{itemize}
+\item[S1] \textbf{예약한 뒤 서명한다.} 일회용 키 $q=\mathit{next}_j$로 LM-OTS 서명을 계산하기 전에 $\mathit{next}_j\gets q+1$을 영속 기록한다. 기록 뒤에 비정상 종료가 일어나면 일회용 키 하나를 낭비하지만 재사용하는 일은 결코 없다. 이는~\cite{statemgmt,rfc10033}의 예약 방식이다.
+\item[S2] \textbf{다시 서명하지 않는다.} 만들어진 모든 위트니스를 (위트니스를 뺀 거래, 입력 인덱스)로 색인하여 저장하고, 바이트 하나 다르지 않게 그대로 재전파한다. 다시 서명하는 것은 새로운 서명으로 간주하며 새 일회용 키를 소비한다.
+\item[S3] \textbf{서명마다 일회용 키 하나.} 그 출력이 관련된 모든 RBF 교체 거래나 그 밖의 재지출은 새 일회용 키를 소비한다. 남은 키가 없으면 잎 $F$를 통해 지출하고 거스름돈을 새 키로 보낸다.
+\item[S4] \textbf{보수적으로 복구한다.} 시드에서든 이전 지갑 파일 백업에서든 \emph{어떤} 복구 뒤에도, 각 유도 체인에 대해 $k$-확정 이력을 가진 가장 높은 인덱스 $i^*$를 구한다. 그 체인의 모든 $j\le i^*+G$에 대해 $\mathit{lms\_ok}_j\gets\mathsf{false}$로 두고, 그 출력들은 잎 $F$를 통해서만 지출하며, 새 키는 인덱스 $i^*+G+1$부터 발급한다.
+\end{itemize}
+알고리즘~\ref{alg:spend}는 입력 하나에 서명하는 절차를 요약한다. 규칙 S4의 비용은 복구된 출력마다 SLH-DSA 서명 하나이며, 이는 복구 뒤에만 치르는 대가이다.
+
+\begin{algorithm}[t]
+\caption{키 인덱스 $j$에 잠긴 $tx$의 입력 $\iota$에 서명}\label{alg:spend}
+\begin{algorithmic}[1]
+\If{$(tx,\iota)$에 대한 위트니스가 저장되어 있음} \Return 해당 위트니스 \Comment{S2}
+\EndIf
+\If{$\mathit{lms\_ok}_j \wedge \mathit{next}_j < 2^h$}
+  \State $q\gets\mathit{next}_j$; \textsc{DurableWrite}($\mathit{next}_j\gets q+1$) \Comment{S1}
+  \State $\sigma\gets \LMS.\textsc{Sign}(sk_j, q, \textsc{Sighash}(tx,\iota,L))$
+  \State $w\gets(\sigma, L, \textsc{Control}(L))$
+\Else
+  \State $\sigma\gets \SLH.\textsc{Sign}(sk'_j, \textsc{Sighash}(tx,\iota,F))$
+  \State $w\gets(\sigma, F, \textsc{Control}(F))$
+\EndIf
+\State $(tx,\iota)$에 대해 $w$를 저장; \Return $w$
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{노드 정책}
+심층 방어로서, 노드는 자신의 멤풀에서 다른 다이제스트와 함께 이미 본 일회용 키 $(I,q)$를 사용하는 거래의 릴레이를 거부할 수 있다. 이는 결함 있는 지갑을 일찍 잡아내지만 안전성 장치는 아니다. 두 서명을 이미 관찰한 공격자는 이와 무관하게 위조할 수 있다. 재사용된 $(I,q)$ 쌍을 영구히 거부하는 합의 규칙은 더 많은 경우를 막겠지만, LMS 지출이 있을 때마다 검증 상태가 커지게 한다. 그 평가는 향후 연구로 남긴다.
+
+\subsection{매개변수 선택}
+표~\ref{tab:sizes}는 후보 매개변수 집합을 나열한다. 기본값으로 \textbf{LMS-SHA256/192-H5-W4}를 권장한다. 서명은 1,380바이트이고 검증에 많아야 758번의 해시 호출이 필요하며, 위트니스 바이트당 검증 비용의 상한(0.52 호출/B)이 SLH-DSA-SHA2-128s의 상한(0.48 호출/B)에 가깝다. 따라서 SLH-DSA 자체에 필요한 것 이상의 검증 예산이 필요 없다. W8 변형은 43--45\% 더 작지만 위트니스 바이트당 최대 7.4번의 해시 호출이 들어 약 14배 더 조밀하다. 그라인딩 시도가 $2^{40}$번으로 제한된 서명자조차 780바이트 서명에 대해 5,618번의 호출에 도달한다. 이 변형들에는 BIP~342의 서명 연산 예산과 비슷한 입력별 검증 예산이 필요할 것이다. 예비 잎은 SLH-DSA-SHA2-128s 또는 비트코인 전용 변형~\cite{kudinov}을 사용한다.
+
+\section{안전성 분석}\label{sec:security}
+
+\subsection{기본 요소와 그 안전성 개념}
+\paragraph*{해시 함수} 이 구성의 모든 해시는 SHA-256이며, 직접 쓰이거나 고정된 ASCII 태그 $t$에 대한 태그 해시 $H_t(x)=\mathrm{SHA256}(\mathrm{SHA256}(t)\,\|\,\mathrm{SHA256}(t)\,\|\,x)$로 쓰인다~\cite{bip340}. $\Adv^{\mathrm{cr}}_{H}(\mathcal B)$는 $\mathcal B$가 SHA-256 값이 같은 서로 다른 두 문자열을 출력할 확률을 나타낸다. 아래에서 두 가지 사실을 사용한다. (a) $H_t(x)=H_{t'}(x')$이면서 $(t,x)\ne(t',x')$이면 바깥쪽 SHA-256의 두 입력이 서로 다르다. 여기서 쓰는 태그들의 SHA-256 값이 서로 다르고 공개적으로 알려져 있기 때문이다. 따라서 태그 해시 충돌은 한 태그 안에서든 태그 사이에서든 SHA-256 충돌이다. (b) 서로 다른 두 바이트열이 SHA-256 호출들로 이루어진 어떤 계산에서 같은 출력을 내면, 두 바이트열이 그 계산 \emph{아래에서 충돌한다}고 말한다. 이때 그 계산 안의 어떤 SHA-256 호출은 출력이 같은 서로 다른 두 입력을 받으며, 이는 두 계산을 모두 수행하여 찾을 수 있다.
+
+\paragraph*{스크립트 트리와 컨트롤 블록} 잎 버전이 $v$인 스크립트 $S$의 잎 해시는 $\ell(S)=H_{\mathrm{TapLeaf}}(v\,\|\,\mathrm{len}(S)\,\|\,S)$이다. 자식 $c_1,c_2$ 위의 가지는 $H_{\mathrm{TapBranch}}(\min(c_1,c_2)\,\|\,\max(c_1,c_2))$이다~\cite{bip341}. QRMVL 출력은 루트 $r=H_{\mathrm{TapBranch}}(\min(\ell(L),\ell(F))\,\|\,\max(\ell(L),\ell(F)))$에 커밋한다~\cite{bip360}. 스크립트 경로 위트니스는 스크립트 $S^*$, 잎 버전, 그리고 형제 해시들의 경로 $s_1,\dots,s_m$($m\ge0$)을 공개한다. 검증자는 $y_0=\ell(S^*)$, $y_k=H_{\mathrm{TapBranch}}(\min(y_{k-1},s_k)\,\|\,\max(y_{k-1},s_k))$로 두고 $y_m=r$일 때에만 받아들인다. \emph{정직한 개방}은 $(L,v,(\ell(F)))$와 $(F,v,(\ell(L)))$이다.
+
+\paragraph*{시그해시} 이 논문 전체에서 거래 $tx$는 위트니스를 뺀 거래와 그 거래가 지출하는 출력들(금액과 스크립트)을 함께 뜻한다. 이는 위트니스의 선택적 부록 필드(annex)를 제외하면 BIP~341 서명 메시지가 의존하는 데이터이다. 기본 시그해시 유형과 annex $a$(바이트열, 없으면 $\bot$)로 입력 $\iota$를 잎 $S$를 통해 스크립트 경로로 지출할 때 시그해시는 $\sigma(tx,\iota,S,a)=H_{\mathrm{TapSighash}}(\mu(tx,\iota,\ell(S),a))$이다. 메시지 $\mu$는 고정 길이 필드들을 이어 붙인 것이다. 그 필드는 상수들, 버전과 잠금 시간, annex의 존재 여부를 기록하는 지출 유형 바이트, 입력 인덱스, 잎 해시 $\ell(S)$, 모든 아웃포인트, 금액, 지출되는 스크립트, 시퀀스 번호, 출력 각각의 직렬화된 목록의 SHA-256 해시, 그리고 $a\ne\bot$인 경우 길이 접두 방식으로 표기한 annex의 SHA-256 해시이다. 목록의 직렬화는 단사이다. 따라서 $(tx,\iota,S,a)\ne(tx',\iota',S',a')$이고 두 시그해시가 같다면, 사실 (a)와 (b)에 의해 두 튜플로부터 SHA-256 충돌을 계산할 수 있다. 직렬화된 두 목록이나 두 annex가 충돌하거나, $\ell(S)=\ell(S')$이면서 $S\ne S'$이거나, 두 메시지 $\mu$가 서로 다르면서 $H_{\mathrm{TapSighash}}$ 아래에서 충돌하기 때문이다. 지갑은 항상 $a=\bot$로 서명한다.
+
+\paragraph*{스크립트} BIP~342 서명 오피코드의 의미론을 가정한다. 곧 스크립트 $\langle pk\rangle\ \texttt{OP\_CHECKSIG\_X}$는, 실행 중인 잎과 위트니스에 있는 annex로 계산한 지출 입력의 시그해시에 대해 $pk$ 아래에서 검증되는 서명을 위트니스가 제공할 때에만 성공한다.
+
+\paragraph*{키 유도} $\mathsf{KDF}(\mathit{seed},\cdot)$는 지갑 시드를 키로 하는 의사난수 함수이다. $\Adv^{\mathrm{prf}}_{\mathsf{KDF}}(\mathcal B)$는 오라클 접근이 주어졌을 때 $\mathcal B$가 이를 균등하게 무작위인 함수와 구별하는 이점이다.
+
+\paragraph*{서명} 표준 EUF-CMA 실험을 사용한다. SLH-DSA의 경우 도전자는 $pk$를 공개하고 서명 질의에 답하며, 공격자는 질의하지 않은 메시지에 대한 유효한 서명을 출력하면 이긴다. $\Adv^{\mathrm{euf\text{-}cma}}_{\SLH}$는 그 승리 확률이다. 트리 높이가 $h$인 LMS의 경우 서명 오라클은 상태를 가진다. $k$번째 질의에 인덱스 $k-1$의 일회용 키로 답하고, $2^h$번을 넘는 질의는 거부한다. 메시지는 임의 길이의 바이트열이다. 이는 LMS 안전성 증명~\cite{katz,fluhrer,eaton}이 서술된 모델이다. 인덱스를 재사용하는 서명자는 이 모델을 벗어나며, 보조정리~\ref{lem:once}가 필요한 까닭이 여기에 있다.
+
+\subsection{출력 위조 불가능성}
+\begin{definition}[출력 위조 불가능성]\label{def:ouf}
+도전자는 제~\ref{sec:design}절의 지갑을 실행하여 키 인덱스 $j$를 유도하고, 그 키에 잠긴 QRMVL 출력을 만들어 공격자 $\mathcal{A}$에게 준다. $\mathcal{A}$는 적응적으로, 그리고 임의의 순서로 다음을 할 수 있다. (i) 거래 $tx$와 입력 인덱스 $\iota$를 제출하고 알고리즘~\ref{alg:spend}가 만드는 위트니스를 받는다. (ii) 알고리즘~\ref{alg:spend}의 임의의 지점에서 지갑을 비정상 종료시키며, 그 뒤 지갑은 영속 상태에서 다시 시작한다. (iii) 가정~\ref{as:gap}--\ref{as:view}를 만족하는 체인 관측 결과를 제공하면서, 시드 또는 지갑 파일의 이전 사본 어느 것에서든 복구를 일으킨다. $\mathcal{A}$는 $(tx^*,\iota^*,w^*)$를 출력하여, $w^*$가 $tx^*$의 입력 $\iota^*$에 대해 그 출력의 스크립트를 만족하고 지갑이 $(tx^*,\iota^*)$에 대한 위트니스를 만든 적이 없으면 이긴다. $\Adv^{\mathrm{ouf}}(\mathcal{A})$는 그 승리 확률이다.
+\end{definition}
+
+\begin{lemma}[일회용 키당 다이제스트 하나]\label{lem:once}
+가정~\ref{as:storage}--\ref{as:view}와 규칙 S1--S4 아래에서, 지갑은 같은 일회용 키로 서로 다른 다이제스트에 대한 LM-OTS 서명 두 개를 내놓는 일이 결코 없다. 나아가 첫 복구 이전에 키 $j$에 대해 사용하는 인덱스는 순증가하며, 어떤 복구 뒤에도 인덱스 $j$의 LMS 키로 다시 서명하지 않는다.
+\end{lemma}
+\begin{proof}
+하나의 키 인덱스 $j$를 생각하자. \emph{복구와 복구 사이:} S1과 가정~\ref{as:storage}에 의해, 일회용 키 $q$로 만든 서명이 존재하기 전에 $\mathit{next}_j$가 영속적으로 $q$보다 크다. 따라서 어떤 비정상 종료 뒤에도 키 $q$는 다시 선택되지 않으며, $\mathit{next}_j$는 증가만 하므로 사용되는 인덱스는 순증가한다. 가정~\ref{as:single}에 의해 다른 어떤 장치도 이 키로 서명하지 않는다. S2는 저장된 위트니스가 다시 계산되지 않음을 보장하고, S3은 한 거래의 여러 입력을 포함하여 모든 새 서명 연산에 새 일회용 키를 준다. 따라서 각 일회용 키는 많아야 하나의 서명 연산, 곧 하나의 다이제스트에 쓰인다. \emph{복구를 거칠 때:} $j$가 속한 체인에 대해 $i^*$를 S4에서와 같이 두자. 가정~\ref{as:gap}에 의해, 복구 이전에 그 체인에서 발급된 모든 인덱스는 $j$를 포함하여, 당시 $k$-확정 이력을 가진 어떤 인덱스보다 많아야 $G$만큼 앞서 있었다. 가정~\ref{as:reorg}에 의해 그 이력은 여전히 $k$-확정 상태이고, 가정~\ref{as:view}에 의해 복구하는 지갑은 그 이력을 본다. 따라서 $j\le i^*+G$이고, S4가 $\mathit{lms\_ok}_j\gets\mathsf{false}$로 두며, 알고리즘~\ref{alg:spend}는 $j$에 대해 다시는 LMS 분기로 들어가지 않는다. 이전 파일 백업을 복구하는 경우도 다루어진다. S4가 복구된 카운터를 무시하기 때문이다. 상태의 모든 되돌림이 복구로 인식된다는 것은 가정~\ref{as:storage}의 일부이며, 이 가정은 완료된 기록이 조용히 되돌려지는 일을 배제한다. 복구 횟수에 대한 귀납법으로 증명이 완성된다.
+\end{proof}
+
+\begin{lemma}[Merkle 결속]\label{lem:merkle}
+$r$을 $L\ne F$인 정직한 두 잎 트리의 루트라 하자. $r$의 받아들여지는 개방 $(S^*,v^*,(s_1,\dots,s_m))$ 가운데 정직한 개방이 아닌 것이 있으면, 그것과 $L$, $F$로부터 SHA-256 충돌을 계산할 수 있다.
+\end{lemma}
+\begin{proof}
+$y_m=r$이 성립하며, 여기서 $r$은 쌍 $\{\ell(L),\ell(F)\}$의 TapBranch 해시이다. $m=0$이면 $r=\ell(S^*)$는 TapLeaf 출력이면서 TapBranch 출력이다. 이는 태그 사이의 충돌이다. $m\ge1$이고 $y_m$을 만드는 TapBranch 입력이 $r$을 만드는 입력과 다르면 두 입력이 충돌한다. 그렇지 않으면 $\{y_{m-1},s_m\}=\{\ell(L),\ell(F)\}$이다. 이때 $y_{m-1}=\ell(X)$, $s_m=\ell(X')$라 쓰고 $\{X,X'\}=\{L,F\}$라 하자. $m\ge2$이면 $y_{m-1}$은 TapLeaf 출력 $\ell(X)$와 같은 TapBranch 출력이다. 이는 태그 사이의 충돌이다. $m=1$이면 버전 $v^*$로 계산한 $\ell(S^*)$가 $v$로 계산한 $\ell(X)$와 같다. $(v^*,S^*)\ne(v,X)$이면 두 TapLeaf 입력이 서로 다르면서 충돌한다. $(v^*,S^*)=(v,X)$이면 그 개방은 $(X,v,(\ell(X')))$, 곧 정직한 개방이므로 전제에 모순된다. 남은 모든 경우에 사실 (a)가 태그 해시 충돌을 SHA-256 충돌로 바꾼다.
+\end{proof}
+
+\begin{theorem}\label{thm:main}
+출력 위조 불가능성에 대한 모든 공격자 $\mathcal{A}$에 대해 공격자 $\mathcal B_0,\mathcal{B}_1,\mathcal{B}_2,\mathcal{B}_3$이 존재하여 다음이 성립한다. 이들은 각각 대략 $\mathcal A$의 실행 시간에 지갑을 실행하는 시간을 더한 시간 동안 실행된다.
+\begin{multline*}
+\Adv^{\mathrm{ouf}}(\mathcal{A}) \le \Adv^{\mathrm{prf}}_{\mathsf{KDF}}(\mathcal B_0)+\Adv^{\mathrm{cr}}_{H}(\mathcal{B}_3)\\
++\Adv^{\mathrm{euf\text{-}cma}}_{\LMS}(\mathcal{B}_1)+\Adv^{\mathrm{euf\text{-}cma}}_{\SLH}(\mathcal{B}_2),
+\end{multline*}
+여기서 $\mathcal B_1$은 많아야 $2^h$번의 서명 질의를 하고, $\mathcal B_2$는 많아야 $\mathcal A$가 하는 서명 요청 횟수만큼 질의한다. 네 환원은 모두 직선형이다. 곧 $\mathcal A$를 되감기 없이 한 번만 실행하므로, 이 한계는 지갑과 고전적으로 상호작용하는 양자 공격자 $\mathcal A$에 대해서도 성립한다.
+\end{theorem}
+\begin{proof}
+일련의 게임을 통해 증명한다. $\Pr[G_i]$는 게임 $G_i$에서 $\mathcal A$가 이길 확률을 나타낸다.
+
+\emph{게임 $G_0$}은 정의~\ref{def:ouf}의 실험이므로 $\Pr[G_0]=\Adv^{\mathrm{ouf}}(\mathcal A)$이다.
+
+\emph{게임 $G_1$}은 $\mathsf{KDF}(\mathit{seed},\cdot)$를 균등하게 무작위인 함수로 바꾼다. 이 함수는 지연 방식으로 표본을 뽑고 복구를 거쳐도 유지하므로, 시드에서 복구하면 이전과 같은 키가 다시 유도된다. 시드는 다른 어디에도 쓰이지 않으며 $\mathcal A$는 시드를 결코 보지 못한다. $\mathcal B_0$은 $\mathsf{KDF}$ 자리에 자신의 오라클을 두고 게임을 실행하며, $\mathcal A$가 이길 때 그리고 그때에만 1을 출력한다. 따라서 $\Pr[G_0]-\Pr[G_1]\le\Adv^{\mathrm{prf}}_{\mathsf{KDF}}(\mathcal B_0)$이다. $G_1$에서 인덱스 $j$의 LMS 키 쌍과 SLH-DSA 키 쌍은 각자의 EUF-CMA 실험에서와 같이 독립적이고 균등한 난수로 생성된다.
+
+\emph{게임 $G_2$}는 $G_1$과 같되, $\mathcal A$는 자신의 출력 $(tx^*,\iota^*,w^*)$에 대해 사건 $\mathsf{bad}=\mathsf{bad}_1\vee\mathsf{bad}_2$가 일어나면 진다. 사건 $\mathsf{bad}_1$: $w^*$의 개방이 받아들여지지만 정직한 개방이 아니다. 사건 $\mathsf{bad}_2$: $S^*$를 $w^*$에 있는 스크립트, $a^*$를 그 annex라 할 때, 시그해시 $\sigma(tx^*,\iota^*,S^*,a^*)$가 지갑이 서명 요청에 답하면서 계산한 어떤 $\sigma(tx,\iota,S,\bot)$와 같고 $(tx,\iota,S,\bot)\ne(tx^*,\iota^*,S^*,a^*)$이다. 보조정리~\ref{lem:merkle}와 위의 시그해시 문단에 의해, $\mathsf{bad}$가 일어날 때마다 $w^*$, 두 잎, 지갑의 실행 기록으로부터 SHA-256 충돌을 계산할 수 있다. $\mathcal B_3$은 $G_1$을 정직하게 실행하고(모든 키를 스스로 생성한다), $\mathsf{bad}$가 일어나면 그 충돌을 출력한다. 두 게임은 $\mathsf{bad}$가 일어나지 않는 한 동일하므로 $\Pr[G_1]-\Pr[G_2]\le\Pr[\mathsf{bad}]\le\Adv^{\mathrm{cr}}_H(\mathcal B_3)$이다.
+
+$\mathcal A$가 $G_2$에서 이긴다고 하자. 그 위트니스는 정직한 개방을 포함하므로 $S^*\in\{L,F\}$이고, 스크립트 의미론에 의해 $S^*$의 공개키 아래에서 $\sigma^*=\sigma(tx^*,\iota^*,S^*,a^*)$에 대해 검증되는 서명을 포함한다. 지갑은 $(tx^*,\iota^*)$에 대한 위트니스를 만들지 않았으므로, 지갑이 계산한 모든 시그해시 $\sigma(tx,\iota,S,\bot)$는 $(tx,\iota)\ne(tx^*,\iota^*)$를 만족하며, $\mathsf{bad}_2$가 일어나지 않았으므로 $\sigma^*$는 그 모두와 다르다. $W_L$과 $W_F$를 각각 $\mathcal A$가 $G_2$에서 $S^*=L$로 이기는 사건과 $S^*=F$로 이기는 사건이라 하면 $\Pr[G_2]=\Pr[W_L]+\Pr[W_F]$이다.
+
+\emph{공격자 $\mathcal B_1$ (LMS).} $\mathcal B_1$은 자신의 EUF-CMA 도전자로부터 $pk_{\LMS}$를 받고, SLH-DSA 키 쌍과 그 밖의 모든 키를 스스로 생성하며, 잎 $L=\langle pk_{\LMS}\rangle\,\texttt{OP\_CHECKSIG\_LMS}$와 $F$로 출력을 구성하고, $G_2$의 도전자로서 $\mathcal A$를 실행한다. 또한 지갑의 영속 상태($\mathit{next}_j$, $\mathit{lms\_ok}_j$, 저장된 위트니스)를 비정상 종료와 복구의 효과까지 포함하여 알고리즘~\ref{alg:spend}와 정확히 똑같이 유지한다. 알고리즘이 $\LMS.\textsc{Sign}(sk_j,q,\sigma)$를 계산하려 할 때마다 $\mathcal B_1$은 그 서명을 자신의 오라클에서 얻는다. 그때까지 한 질의의 수를 $c$라 하자. 보조정리~\ref{lem:once}에 의해 첫 복구 이전에 요청되는 인덱스는 순증가하고 그 뒤에는 아무것도 요청되지 않으므로 $q\ge c$이다. $\mathcal B_1$은 먼저 빈 메시지에 대해 $q-c$번 질의하여 오라클을 인덱스 $q$까지 전진시킨다. 이 질의들은 비정상 종료로 낭비되어 실제 지갑이 쓴 적 없는 일회용 키에 해당하며, 그 서명은 버려지고 $\mathcal A$에게 결코 보이지 않는다. 그런 다음 $\sigma$를 질의하고 반환된 서명을 사용한다. 알고리즘~\ref{alg:spend}가 LMS 분기를 택할 때에는 언제나 $q<2^h$이므로, $\mathcal B_1$은 많아야 $2^h$번 질의하며 오라클은 결코 거부하지 않는다. SLH-DSA 서명은 $\mathcal B_1$이 가진 키로 계산한다. $\mathcal A$가 받는 서명의 분포는 $G_2$에서와 정확히 같다. 그 게임에서 지갑은 동일한 분포의 키 아래에서 같은 메시지에 같은 인덱스로 서명하기 때문이다. 더미 서명은 $\mathcal A$에게 보이지 않는다. $W_L$이 일어나면 $\mathcal B_1$은 $\sigma^*$와 $w^*$에 있는 LMS 서명을 출력한다. 메시지 $\sigma^*$는 질의된 적이 없다. 모든 질의는 32바이트 문자열 $\sigma^*$와 다른 빈 메시지이거나, 위에서 보였듯이 $\sigma^*$와 다른, 지갑이 계산한 시그해시였기 때문이다. 따라서 $\Pr[W_L]\le\Adv^{\mathrm{euf\text{-}cma}}_{\LMS}(\mathcal B_1)$이다.
+
+\emph{공격자 $\mathcal B_2$ (SLH-DSA)}도 대칭적이다. 자신의 도전 키를 잎 $F$에 심고, LMS 키를 스스로 생성하며, 알고리즘~\ref{alg:spend}의 모든 SLH-DSA 서명 연산에 자신의 오라클을 통해 답한다. $W_F$가 일어나면 $\sigma^*$와 $w^*$에 있는 SLH-DSA 서명을 출력하는데, 이는 같은 이유로 위조이다. 따라서 $\Pr[W_F]\le\Adv^{\mathrm{euf\text{-}cma}}_{\SLH}(\mathcal B_2)$이다.
+
+부등식들을 모으면 $\Adv^{\mathrm{ouf}}(\mathcal A)=\Pr[G_0]\le\Adv^{\mathrm{prf}}_{\mathsf{KDF}}(\mathcal B_0)+\Adv^{\mathrm{cr}}_H(\mathcal B_3)+\Pr[W_L]+\Pr[W_F]$가 되어 주장이 성립한다.
+\end{proof}
+
+이 정리는 하나의 출력과 하나의 키 인덱스에 대해 서술되어 있다. 키가 $K$개인 지갑에서 공격자가 그 가운데 어느 것이든 공격할 수 있는 경우, 공격받는 인덱스를 추측하면 두 서명 항에서 $K$배의 손실이 생긴다. PRF 단계는 이미 모든 인덱스를 한꺼번에 다룬다. $\LMS$의 EUF-CMA 한계는 랜덤 오라클 모델~\cite{katz,fluhrer}과 양자 랜덤 오라클 모델~\cite{eaton}에서 증명되어 있고, SLH-DSA의 한계는~\cite{sphincsplus}에서 증명되어 있다. 이 정리는 기본 요소에 사용되는 모델이 무엇이든 그것을 물려받는다. 기본 요소 자체에 대해서는 새로 증명하는 것이 없다.
+
+\paragraph*{분석이 다루지 않는 것} 지갑을 서명도 하는 두 번째 장치로 복사하면 가정~\ref{as:single}을 위반한다. 갭 한도를 넘어 주소를 발급하거나 신뢰할 수 없는 단일 서버에서 복구하는 지갑은 가정~\ref{as:gap} 또는 가정~\ref{as:view}를 위반하며, 그 대신 복구 이전의 모든 키에 대해 잎 $L$을 비활성화해야 한다. 하드웨어 지갑에는 단조 증가 카운터 저장소가 필요하며, 지갑이 모르는 사이에 상태가 되돌려질 수 있는 지갑(예를 들어 가상 머신 스냅숏)은 가정~\ref{as:storage}를 위반한다. 타원곡선 키를 여전히 사용하는 출력에 대한 양자 공격은 이 설계의 범위 밖이다. 정의는 공격자가 거래를 선택하도록 허용하지만 시그해시 유형은 선택하지 못하게 한다. 지갑은 기본이 아닌 유형을 거부하는데, 더 약한 유형은 서명자가 보지 못한 거래를 하나의 서명이 승인하게 만들기 때문이다.
+
+\section{평가}\label{sec:eval}
+
+\paragraph*{방법} 모든 수치는 함께 제공되는 저장소의 \texttt{analysis/qrmvl\_numbers.py}에서 나온다. 이 스크립트는 고정된 난수 시드를 사용하며 그 출력을 바이트 단위로 똑같이 재현한다. LMS의 크기와 검증 해시 횟수는 참조 구현(\texttt{analysis/lms\_ref.py})으로 매개변수 집합마다 서명 300개에 대해 측정한다. 이 구현의 키 생성과 검증은 RFC~8554의 Test Case~2(SHA-256, $n=32$)를 재현한다. $n=24$ 매개변수 집합은 서명 후 검증하는 왕복 시험으로만 확인한다. 실제 경과 시간이 아니라 해시 함수 호출 횟수를 세므로 비교가 하드웨어와 무관하다. LMS에 대해서는 평균, 서명자가 랜덤화 값 하나당 적어도 $2^{-40}$의 확률로 도달하는 비용(``그라인딩 가능''), 그리고 모든 다이제스트에 대한 최댓값(``상한'')을 제시한다. 이 최댓값은 어떤 서명자도 현실적으로 도달할 수 없다. SLH-DSA의 크기는 FIPS~205의 공식을 따른다(공표된 크기와 대조하여 확인했다). 그 해시 횟수는 해석적으로 구한 것이며, 상한은 모든 WOTS+ 계층이 최댓값이라고 가정한다. 거래 가중치는 BIP~141 직렬화를 사용한다. 곧 41바이트의 위트니스 아닌 입력 부분, 세 항목으로 이루어진 위트니스, 33바이트 P2MR 컨트롤 블록이다(P2TR 스크립트 경로 지출이라면 32바이트, 곧 8~vB가 더해진다).
+
+\begin{table*}[t]
+\centering
+\caption{서명 크기와 검증 비용(해시 함수 호출 횟수)}\label{tab:sizes}
+\small
+\begin{tabular}{lrrrrrrl}
+\toprule
+방식 & 서명 (B) & 공개키 (B) & 서명 수/키 & 평균 & 그라인딩 가능 ($2^{-40}$) & 상한 & 출처\\
+\midrule
+LMS-SHA256/192-H5-W8 & 780 & 48 & 32 & 3,419 & 5,618 & 6,383 & 측정\\
+\textbf{LMS-SHA256/192-H5-W4} & \textbf{1,380} & 48 & 32 & \textbf{398} & \textbf{608} & \textbf{758} & 측정\\
+LMS-SHA256-H5-W8 & 1,292 & 56 & 32 & 4,414 & 7,148 & 8,423 & 측정\\
+LMS-SHA256-H5-W4 & 2,348 & 56 & 32 & 511 & 758 & 998 & 측정\\
+SLH-DSA-SHA2-128s & 7,856 & 32 & $2^{64}$ & 2,126 & -- & 3,831 & 해석적\\
+SLH-DSA-SHA2-192s & 16,224 & 48 & $2^{64}$ & 3,069 & -- & 5,591 & 해석적\\
+SLH-DSA-SHA2-256s & 29,792 & 64 & $2^{64}$ & 4,460 & -- & 8,348 & 해석적\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{table*}[t]
+\centering
+\caption{입력 하나의 비용(P2MR 스크립트 경로 지출, 두 잎 트리). 수수료는 예시로 든 10 sat/vB 기준이다. 마지막 열은 표~\ref{tab:sizes}의 상한을 사용한다.}\label{tab:weight}
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{lrrrrrrr}
+\toprule
+지출 경로 & 위트니스 (B) & 가중치 (WU) & vsize (vB) & 수수료 (sat) & $\times$ Schnorr & 입력 수/블록 & 호출 수 / 위트니스 B\\
+\midrule
+Schnorr 키 경로 (현재) & 66 & 230 & 57.5 & 575 & 1.0 & 17,391 & --\\
+LMS-SHA256/192-H5-W8 & 869 & 1,033 & 258.3 & 2,582 & 4.5 & 3,872 & 7.35\\
+\textbf{LMS-SHA256/192-H5-W4} & \textbf{1,469} & \textbf{1,633} & \textbf{408.3} & \textbf{4,082} & \textbf{7.1} & \textbf{2,449} & \textbf{0.52}\\
+LMS-SHA256-H5-W8 & 1,389 & 1,553 & 388.3 & 3,882 & 6.8 & 2,575 & 6.06\\
+LMS-SHA256-H5-W4 & 2,445 & 2,609 & 652.3 & 6,522 & 11.3 & 1,533 & 0.41\\
+SLH-DSA-SHA2-128s & 7,929 & 8,093 & 2,023.3 & 20,232 & 35.2 & 494 & 0.48\\
+SLH-DSA-SHA2-192s & 16,313 & 16,477 & 4,119.3 & 41,192 & 71.6 & 242 & 0.34\\
+SLH-DSA-SHA2-256s & 29,897 & 30,061 & 7,515.3 & 75,152 & 130.7 & 133 & 0.28\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\paragraph*{크기와 수수료} 표~\ref{tab:weight}은 권장 LMS 잎을 쓰면 양자내성 입력이 SLH-DSA-SHA2-128s 입력보다 약 5$\times$ 싸지고(408 대 2,023 vB), 한 블록에 494개 대신 약 2,450개의 입력이 들어감을 보여 준다. 그래도 오늘날 Schnorr 키 경로 입력 비용의 7.1$\times$이다. 우리가 아는 한 이 격차를 없애는 해시 기반 설계는 없으며, 더 작은 무상태 변형~\cite{kudinov}이 반대쪽에서 격차를 좁힌다.
+
+\paragraph*{검증} 양쪽 모두 상한을 쓰면, 권장 LMS 입력으로 가득 찬 블록은 많아야 $2{,}449\times758\approx1.9$백만 번의 해시 호출이 필요하며, 이는 SLH-DSA-SHA2-128s 입력으로 채운 블록($494\times3{,}831\approx1.9$백만 번)과 같다. LM-OTS 서명의 체인 26개에서 67개(매개변수에 따라 다름)는 서로 독립이므로 다중 버퍼 SHA-256 구현에 그대로 대응된다. 이는 표준적인 공학 기법이며, 이로 인한 속도 향상을 주장하지는 않는다. Merkle 경로($h=5$)는 약 400번의 해시 호출 가운데 여섯 번을 차지하므로, Merkle 경로 검증을 최적화하더라도 검증 시간이 실질적으로 달라질 수 없다.
+
+\paragraph*{상태 예산} 키 하나당 서명 32개는 원래의 지출과 최대 31개의 추가 서명(교체 거래, 또는 같은 주소로 받은 다른 UTXO)을 감당한다. 받을 때마다 새 주소를 쓰는 지갑은 몇 개 이상을 필요로 하는 일이 드물다. 나머지는 예비 잎이 처리한다.
+
+\section{배포와 한계}
+QRMVL에는 (i) BIP~360의 P2MR 출력 유형, (ii) LMS와 SLH-DSA 검증 오피코드를 정의하고 그 서명에 대해 520바이트 스택 원소 제한을 해제하는 소프트 포크, (iii) 그러한 원소를 허용하는 릴레이 정책 변경, (iv) 규칙 S1--S4에 대한 지갑의 지원이 필요하다. 소프트 포크가 활성화되기 전까지 이 논문의 어떤 것도 비트코인에서 강제될 수 없다. 이 논문의 평가는 해시 호출과 거래 가중치를 센다. Bitcoin Core 구현이나 노드 하드웨어에서의 실제 경과 시간 측정은 포함하지 않는다. 참조 구현은 상수 시간이 아니며 실제 자금용이 아니다. 양자내성 입력에 대한 위트니스 가격 책정의 경제성은 이 논문의 범위 밖이다. 끝으로 LMS 잎의 안전성은 지갑의 동작에 달려 있다(가정~\ref{as:storage}--\ref{as:view}). 이를 충족할 수 없는 지갑은 예비 잎만 사용해야 한다.
+
+\section{관련 연구}
+Aggarwal 등~\cite{aggarwal}은 비트코인에 대한 양자 공격을 분석한다. BIP~360~\cite{bip360}은 키 경로가 없는 출력 유형인 P2MR을 정의하고 양자내성 서명 오피코드는 이후 제안에 맡기는데, 이것이 우리가 가정하는 환경이다. Kudinov와 Nick~\cite{kudinov}은 비트코인을 위한 해시 기반 서명을 조사하고 서명 횟수가 제한된 SPHINCS+ 매개변수를 제안한다. 그들의 방식은 무상태이며 우리의 상태 기반 잎을 보완한다. McGrew 등~\cite{statemgmt}, NIST SP~800-208~\cite{sp800208}, RFC~10033~\cite{rfc10033}은 일반 서명자의 상태 관리를 다룬다. 규칙 S1과 S2는 이들의 예약 및 재서명 금지 지침을 따르고, S4는 이들의 백업 권고를 공개 원장에서 이력을 복구할 수 있는 지갑에 맞게 고친 것이다. 이 방면에서 우리의 기여는 비트코인의 거래 의미론(RBF, 다중 입력, 시드 기반 복구)이 그 지침에 무엇을 요구하는지 분석한 것이다.
+
+\section{결론}
+UTXO 모델만으로는 상태 기반 해시 서명이 안전해지지 않는다. 교체 거래와 인덱스 충돌이 일회용 키를 재사용하게 만들고, 한 번의 재사용만으로 위조가 의도보다 훨씬 싸진다. 안전성은 서명자의 상태에서 나와야 한다. 작은 LMS 트리, 네 가지 지갑 규칙, 무상태 예비 잎을 쓰면 비트코인 출력은 1,380바이트 양자내성 서명을 쓸 수 있고, 명시적인 지갑 모델 아래 표준 가정으로부터의 위조 불가능성 증명과 SLH-DSA에 견줄 만한 검증 비용을 갖는다. 설계의 안전성이 상태 규칙과 그 가정에 달려 있으므로, 특히 이 부분에 대한 검토를 청한다.
+
+\section*{공개 자료}
+참조 구현, 테스트, 그리고 이 논문의 모든 수치를 생성하는 스크립트: \url{https://github.com/karinCrypto/bitcoin-quantum-scaling} (디렉터리 \texttt{analysis/}).
+
+\begin{thebibliography}{99}
+\bibitem{nakamoto} S.~Nakamoto, ``Bitcoin: A peer-to-peer electronic cash system,'' 2008.
+\bibitem{shor} P.~W. Shor, ``Polynomial-time algorithms for prime factorization and discrete logarithms on a quantum computer,'' \emph{SIAM J. Comput.}, vol.~26, no.~5, pp.~1484--1509, 1997.
+\bibitem{aggarwal} D.~Aggarwal, G.~Brennen, T.~Lee, M.~Santha, and M.~Tomamichel, ``Quantum attacks on Bitcoin, and how to protect against them,'' \emph{Ledger}, vol.~3, pp.~68--90, 2018.
+\bibitem{bip340} P.~Wuille, J.~Nick, and T.~Ruffing, ``Schnorr signatures for secp256k1,'' BIP~340, 2020.
+\bibitem{bip341} P.~Wuille, J.~Nick, and A.~Towns, ``Taproot: SegWit version 1 spending rules,'' BIP~341, 2020.
+\bibitem{bip342} P.~Wuille, J.~Nick, and A.~Towns, ``Validation of Taproot scripts,'' BIP~342, 2020.
+\bibitem{bip141} E.~Lombrozo, J.~Lau, and P.~Wuille, ``Segregated witness (consensus layer),'' BIP~141, 2015.
+\bibitem{bip125} D.~A. Harding and P.~Todd, ``Opt-in full replace-by-fee signaling,'' BIP~125, 2015.
+\bibitem{core28} Bitcoin Core developers, ``Bitcoin Core 28.0 release notes,'' Oct.\ 2024. \url{https://bitcoincore.org/en/releases/28.0/}
+\bibitem{bip44} M.~Palatinus and P.~Rusnak, ``Multi-account hierarchy for deterministic wallets,'' BIP~44, 2014.
+\bibitem{bip360} H.~Beast, E.~Heilman, and I.~F.~Duke, ``Pay-to-Merkle-Root (P2MR),'' BIP~360, draft, 2025.
+\bibitem{rfc8554} D.~McGrew, M.~Curcio, and S.~Fluhrer, ``Leighton--Micali hash-based signatures,'' RFC~8554, Apr.\ 2019.
+\bibitem{rfc8391} A.~H\"ulsing, D.~Butin, S.~Gazdag, J.~Rijneveld, and A.~Mohaisen, ``XMSS: eXtended Merkle Signature Scheme,'' RFC~8391, May 2018.
+\bibitem{sp800208} D.~A. Cooper, D.~C. Apon, Q.~H. Dang, M.~S. Davidson, M.~J. Dworkin, and C.~A. Miller, ``Recommendation for stateful hash-based signature schemes,'' NIST SP~800-208, Oct.\ 2020.
+\bibitem{fips205} National Institute of Standards and Technology, ``Stateless hash-based digital signature standard,'' FIPS~205, Aug.\ 2024.
+\bibitem{sphincsplus} D.~J. Bernstein, A.~H\"ulsing, S.~K\"olbl, R.~Niederhagen, J.~Rijneveld, and P.~Schwabe, ``The SPHINCS$^+$ signature framework,'' in \emph{ACM CCS 2019}, pp.~2129--2146, 2019.
+\bibitem{katz} J.~Katz, ``Analysis of a proposed hash-based signature standard,'' in \emph{Security Standardisation Research (SSR 2016)}, LNCS~10074, pp.~261--273, 2016.
+\bibitem{fluhrer} S.~Fluhrer, ``Further analysis of a proposed hash-based signature standard,'' IACR Cryptology ePrint Archive, Report 2017/553, 2017.
+\bibitem{eaton} E.~Eaton, ``Leighton--Micali hash-based signatures in the quantum random-oracle model,'' in \emph{Selected Areas in Cryptography (SAC 2017)}, LNCS~10719, 2017.
+\bibitem{statemgmt} D.~McGrew, P.~Kampanakis, S.~Fluhrer, S.-L. Gazdag, D.~Butin, and J.~Buchmann, ``State management for hash-based signatures,'' in \emph{Security Standardisation Research (SSR 2016)}, LNCS~10074, 2016.
+\bibitem{rfc10033} T.~Wiggers, K.~Bashiri, S.~K\"olbl, J.~Goodman, and S.~Kousidis, ``Hash-based signatures: State and backup management,'' RFC~10033, Sept.\ 2026.
+\bibitem{kudinov} M.~Kudinov and J.~Nick, ``Hash-based signature schemes for Bitcoin,'' IACR Cryptology ePrint Archive, Report 2025/2203, 2025.
+\end{thebibliography}
+
+\end{document}

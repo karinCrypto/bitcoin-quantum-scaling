@@ -8,6 +8,13 @@
 
 **Paper:** IACR Cryptology ePrint Archive, Report 2026/3380 — <https://eprint.iacr.org/2026/3380>
 
+| Version | English | 한국어 |
+|---|---|---|
+| ePrint 2026/3380, as published (December 15, 2026) | [PDF](paper/qrmvl_eprint_2026_3380.pdf) | [PDF](paper/ko/qrmvl_eprint_2026_3380_ko.pdf) |
+| Revision (adds SHRINCS comparison and Proposition 3) | [PDF](paper/qrmvl_v2.pdf) | [PDF](paper/ko/qrmvl_v2_ko.pdf) |
+
+The Korean PDFs are translations; where they differ from the English text, the English text prevails.
+
 QRMVL studies what a Bitcoin **wallet** must do to use stateful hash-based signatures safely, and builds the "small stateful signature plus stateless fallback" output from standardized schemes only (LMS, RFC 8554, and SLH-DSA, FIPS 205).
 
 The stateful-plus-fallback idea itself is not new: it is the shape of [SHRINCS](https://github.com/SHRINCS/shrincs-bip) (Nick and Kudinov, 2025; draft BIP 363), whose purpose-built signatures are about 2.5× smaller than ours. What this work adds:
