@@ -2,8 +2,11 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Status: research draft v2](https://img.shields.io/badge/Status-Research%20draft%20v2-orange.svg)](#status)
+[![ePrint 2026/3380](https://img.shields.io/badge/IACR%20ePrint-2026%2F3380-green.svg)](https://eprint.iacr.org/2026/3380)
 
 **Author:** Eunji (Karin) Lee, TrillionVolt (Seoul, South Korea)
+
+**Paper:** IACR Cryptology ePrint Archive, Report 2026/3380 — <https://eprint.iacr.org/2026/3380>
 
 QRMVL studies what a Bitcoin **wallet** must do to use stateful hash-based signatures safely, and builds the "small stateful signature plus stateless fallback" output from standardized schemes only (LMS, RFC 8554, and SLH-DSA, FIPS 205).
 
@@ -69,6 +72,20 @@ The compiled paper is [`paper/qrmvl_v2.pdf`](paper/qrmvl_v2.pdf). To rebuild it,
 - J. Nick, M. Kudinov, *SHRINCS: 324-byte stateful post-quantum signatures with static backups*, Delving Bitcoin, 2025; draft BIP 363 (conduition, Heilman, Kudinov, Kurbatov, Nick, remix7531).
 - M. Kudinov, J. Nick, *Hash-based Signature Schemes for Bitcoin*, IACR ePrint 2025/2203.
 - RFC 8554 (LMS), NIST SP 800-208 (stateful HBS), FIPS 205 (SLH-DSA), RFC 10033 (HBS state and backup management).
+
+## Cite
+
+```bibtex
+@misc{cryptoeprint:2026/3380,
+  author       = {Eunji (Karin) Lee},
+  title        = {{QRMVL}: Bounded-State Hash-Based Signatures for Bitcoin with a Stateless Fallback},
+  howpublished = {Cryptology {ePrint} Archive, Paper 2026/3380},
+  year         = {2026},
+  url          = {https://eprint.iacr.org/2026/3380}
+}
+```
+
+The ePrint version is the December 15, 2026 text. [`paper/qrmvl_v2.pdf`](paper/qrmvl_v2.pdf) in this repository is a later revision (new title, comparison with SHRINCS, Proposition 3) that will replace it on ePrint.
 
 ## License
 
