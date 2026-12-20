@@ -1,11 +1,19 @@
-# QRMVL: Bounded-State Hash-Based Signatures for Bitcoin
+# QRMVL: The Chain Is Not Your Counter
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Status: research draft v2](https://img.shields.io/badge/Status-Research%20draft%20v2-orange.svg)](#status)
 
 **Author:** Eunji (Karin) Lee, TrillionVolt (Seoul, South Korea)
 
-QRMVL studies how Bitcoin could use **stateful** hash-based signatures (LMS), which are much smaller than the stateless standard SLH-DSA, without the one-time-key reuse that makes stateful schemes dangerous.
+QRMVL studies what a Bitcoin **wallet** must do to use stateful hash-based signatures safely, and builds the "small stateful signature plus stateless fallback" output from standardized schemes only (LMS, RFC 8554, and SLH-DSA, FIPS 205).
+
+The stateful-plus-fallback idea itself is not new: it is the shape of [SHRINCS](https://github.com/SHRINCS/shrincs-bip) (Nick and Kudinov, 2025; draft BIP 363), whose purpose-built signatures are about 2.5× smaller than ours. What this work adds:
+
+- **The chain is not the signer's state.** Deriving the one-time key from the spent outpoint, or rebuilding a counter from confirmed history, reuses keys, because RBF replacements carry signatures that never confirm.
+- **The price of one reuse.** Exact forgery probability after two signatures under one LM-OTS key: median cost 2^27 to 2^61 hash evaluations, depending on parameters.
+- **Standards only.** Two script leaves on a P2MR output, no new signature scheme or key format.
+- **A restore rule that gives stateful signing back** to keys created after the restore.
+- **A proof at the level of the output**, against an adversary that chooses transactions, crashes the wallet and triggers restores.
 
 ## In one paragraph
 
@@ -58,6 +66,7 @@ The compiled paper is [`paper/qrmvl_v2.pdf`](paper/qrmvl_v2.pdf). To rebuild it,
 ## Related work
 
 - BIP 360 — Pay-to-Merkle-Root (P2MR), an output type without a key-path spend.
+- J. Nick, M. Kudinov, *SHRINCS: 324-byte stateful post-quantum signatures with static backups*, Delving Bitcoin, 2025; draft BIP 363 (conduition, Heilman, Kudinov, Kurbatov, Nick, remix7531).
 - M. Kudinov, J. Nick, *Hash-based Signature Schemes for Bitcoin*, IACR ePrint 2025/2203.
 - RFC 8554 (LMS), NIST SP 800-208 (stateful HBS), FIPS 205 (SLH-DSA), RFC 10033 (HBS state and backup management).
 
