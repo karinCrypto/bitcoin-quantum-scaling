@@ -1,4 +1,4 @@
-# QRMVL v1 (February 2026) — superseded
+# QRMVL v1 (December 2025 – February 2026) — superseded
 
 This folder keeps the first draft of QRMVL for the record. **Do not rely on it.** It is replaced by the v2 paper in [`paper/`](../../paper/) and the reproducible analysis in [`analysis/`](../../analysis/).
 

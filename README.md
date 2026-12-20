@@ -1,4 +1,4 @@
-# QRMVL: The Chain Is Not Your Counter
+# QRMVL: Bounded-State Hash-Based Signatures for Bitcoin
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![Status: research draft v2](https://img.shields.io/badge/Status-Research%20draft%20v2-orange.svg)](#status)
@@ -64,7 +64,7 @@ The compiled paper is [`paper/qrmvl_v2.pdf`](paper/qrmvl_v2.pdf). To rebuild it,
 
 - Research draft. Nothing here is deployable until a soft fork defines LMS and SLH-DSA verification opcodes on BIP 360 (P2MR) outputs and lifts the 520-byte stack-element limit for their signatures.
 - The reference implementation is for measurement only: not constant-time, state kept in memory. **Do not use it for real funds.**
-- Version 1 (February 2026) contained errors in its core argument and figures. It is kept in [`archive/v1/`](archive/v1/) with a list of corrections.
+- Version 1 (first public draft December 2025, last edited February 2026) contained errors in its core argument and figures. It is kept in [`archive/v1/`](archive/v1/) with a list of corrections.
 
 ## Related work
 
@@ -85,7 +85,7 @@ The compiled paper is [`paper/qrmvl_v2.pdf`](paper/qrmvl_v2.pdf). To rebuild it,
 }
 ```
 
-The ePrint version is the December 15, 2026 text. [`paper/qrmvl_v2.pdf`](paper/qrmvl_v2.pdf) in this repository is a later revision (new title, comparison with SHRINCS, Proposition 3) that will replace it on ePrint.
+The ePrint version is the December 15, 2026 text. [`paper/qrmvl_v2.pdf`](paper/qrmvl_v2.pdf) in this repository is a revision of it (same title and results, plus a comparison with SHRINCS and Proposition 3) that will replace it on ePrint.
 
 ## License
 
